@@ -1,86 +1,115 @@
-# 側顱頭影測量與誤差分析 · Cephalometric Measurement & Error Analysis
+## 側顱影像頭影測量與誤差分析
 
-從 2D 側顱 X 光的**標記點座標**計算頭影測量角度/距離,含 **Monte Carlo 誤差分析**與**幾何自檢**。跨校牙醫 × 資工研究合作的一部分(2026/09 起,進行中)。
+**醫學大學牙醫研究團隊 × 大學資工實驗室**
+2026/9 起 · 進行中 · 預計共同掛名
 
-> 本 repo **只包含我自己的程式**,以**自編座標**示範。不含任何病人 X 光、座標或臨床結果;病人資料僅在研究團隊內、依院方規定處理。
+| 角色 | 負責 |
+| --- | --- |
+| 牙醫系教授 | 臨床判讀、資料取用 |
+| 資工系教授 | 模型設計與程式指導 |
+| 牙醫系博士生 | 標記點標註、資料整理 |
+| 我 | 量測計算與誤差分析（CS 側）；跨領域／跨語言協調 |
 
----
+> 本 repo 只包含我自己的程式，以**自編座標**示範。不含任何病人 X 光、座標或臨床結果；病人資料僅在研究團隊內、依院方規定（IRB 核准、限院內使用）處理，我到醫院現場作業。
 
-## 中文
+### 我負責的部分
 
-### 我的分工
-量測計算與誤差分析(CS 側):把標記點座標換算成標準頭影測量角度與距離,並量化標記誤差會讓每一項偏多少。
+**資料**：2D 側位頭影 X 光片。藍色為骨骼／解剖點，紅色為軟組織點，由人工標註。
 
-### 這個程式在做什麼
-給定解剖標記點(Sella、Nasion、A 點、B 點…)的 (x, y),計算標準頭影測量(SNA、SNB、ANB、FMA、Y-axis、Interincisal、FMIA…),並回答**每個數字有多可信**。
+**任務**：從標記點座標計算 20 項常規臨床頭影測量（SNA、SNB、ANB、FMA、Y-axis、Interincisal、FMIA 等），並分析標記誤差會讓每一項量測偏多少。
 
-**1 · 三個幾何基礎運算**:三點夾角、兩線夾角、點到線距離 —— 所有測量都由這三個組出來(`measure.py`)。
+### 指導方式
 
-**2 · 三個「會錯但不報錯」的陷阱**(特意記錄,因為它們都是靜默出錯):
+這個專案由資工系教授指導，她帶我的方式本身就是我學到最多的地方：
+
+- **先定義問題，再寫程式。** 她要我用由上而下的方式重述專案：最終目標 → 數學式 → 各個元件。任何元件都要說得出它對應到目標的哪一層，說不出來就先不做。
+- **討論用投影片，不用訊息。** 每次技術討論前要準備一份簡報，包含四件事：相關的圖、已經做過的方法、得到的結果、要問的具體問題。起因是一次訊息裡「parameter」這個詞可以指網路權重，也可以指頭影測量值，光是釐清它就耗掉了整串對話。
+- **沒有規格就沒有實作。** 量測計算必須等臨床端把每一項寫成明確公式才開始，沒有清單就沒有東西可以對照。
+- **提案先審，再訓練。** 資料增強不能自己挑了就用，要先整理成提案，經她確認不會破壞標籤正確性才進入訓練。
+- **先手動調參，培養直覺。** 超參數搜尋可以交給 AI 工具，但她建議我這個階段先自己手調 learning rate 等參數，才知道哪個參數造成哪個效果。
+- **補底層。** 指派我先把 Python／PyTorch 熟起來，我把它當成補「backward 到底在算什麼」這一層，而不是補工具。
+
+### 我交出的東西
+
+**頭影測量模組**——從標記點座標計算角度與距離。過程中記錄了三個會讓結果錯但不會報錯的陷阱：
 
 | 陷阱 | 為什麼會錯 |
-|---|---|
-| ANB 必須用 `SNA − SNB` | 直接取 A–N–B 三點夾角是無正負號的,Class III 會被讀成 Class II |
-| 角度尺度無關,距離不是 | 角度可跨機器比較;mm 距離要校正 —— 片上尺規兩端相距 20 mm,用它把像素換算成毫米 |
-| 影像 y 軸向下 | 所有幾何推導要跟著翻,否則上下顛倒 |
+| --- | --- |
+| ANB 必須用 `SNA - SNB` | 直接取 A–N–B 三點夾角得到的是無正負號的值，Class III 會被讀成 Class II |
+| 角度是尺度無關的，距離不是 | 跨機器時角度可以比，mm 的距離沒有校正標記就不能比；片子上的尺規兩端相距 20 mm，用它把像素換算成毫米 |
+| 影像的 y 軸向下 | 所有幾何推導要跟著翻，否則上下顛倒 |
 
-**3 · Monte Carlo 誤差傳播**:標記不可能像素級精確。把每個點按其 σ 擾動、重算 2000 次,得到每項測量的標準差與 95% 區間。
+**蒙地卡羅誤差傳播**——把每個標記點按自身的 σ 擾動兩千次重算，回報每一項測量的標準差與 95% 區間。另外用 **Tweed 幾何恆等式（FMA + FMIA + IMPA = 180°）** 當自我檢查，抓出公式的正負／慣例錯誤。
 
-**4 · Tweed 幾何自檢**:FMA + FMIA + IMPA 必須 = 180°(三角形內角和),自動檢查以抓出公式的正負/慣例錯誤。
+### 我的方法主張
 
-### 一個方法主張
-標記誤差傳到角度是**不均勻**的:模擬中(每點 ±1.5 px),同樣的點誤差在臂長較長的角度影響小、臂長較短的被放大。所以「平均誤差幾 mm」說不出任一項能不能用 —— 醫師讀的是角度,誤差棒就該放在角度上。(此為模擬下的推論,下一步用人工修正過的真實標記驗證。)同理,評估基準應是 **inter-observer variability** 而非絕對誤差。
+> 標記誤差傳到角度是**不均勻**的。我的蒙地卡羅模擬（每點 ±1.5 px）顯示：臂長短的**門齒間角**不確定度達 **±1.71°（2σ）**，而 **ANB 只有 ±0.40°** —— 因為 ANB 用 `SNA − SNB`，上下顎共用的標記誤差在相減時被抵消。所以報一個「平均誤差幾 mm」會嚴重誤導任一項測量到底能不能用；醫師讀的是角度，需要誤差棒的就是角度，而且要**每項分別估**。
+>
+> 對照臨床基準：標記點精度公認門檻約 **2.0 mm**（ISBI 2015 頭影測量 Grand Challenge，Wang et al., *Medical Image Analysis*, 2016）；文獻上同一醫師重測 ANB 的變異約 **±1.4°**，不同醫師之間（inter-observer）通常更大。我的模擬誤差落在這個人類變異範圍內 —— **但這是模擬下的推論**。嚴謹的驗證，是量我們團隊自己醫師之間的 inter-observer variability（ICC），這是我的下一步；我跟指導教授討論過，讓 10–20% 的影像由兩人重複標記來建立這個基準。
+>
+> 同樣的理由，我主張評估基準應該是 **inter-observer variability** 而不是絕對誤差。「模型與醫師的差距小於兩位醫師之間的差距」是比「誤差 1.3 mm」強得多的結論。
 
-### 執行 demo(假資料)
+### 我學到的：訓練標記點模型時的幾個原則
+
+以下是指導討論中修正我觀念的幾個原則：
+
+- **分階段精修可行，但限制在 output 端。** 只用某一個標記點的誤差算 loss 是合法的（loss masking）；但「只更新負責那個點的網路節點」不可行——中間層的特徵是所有輸出共用的分散表徵，那個節點集合並不存在。可以按**結構**凍結（層、backbone），不能按**語意**凍結。
+- **Curriculum learning** 是這個想法已被驗證的形式：先整體訓練到粗略正確，再針對需要更準的點細修。
+- **離群案例要拿出來看，不是排除。** 模型做最差的那幾個案例是唯一能診斷模型哪裡不行的資料。排除它們只會讓報告的誤差變好看，真實使用時的誤差沒有變。正確做法是找出失敗原因（例如曝光條件差異），再用對應的 data augmentation 處理。
+- **資料增強不是把資料變多，是宣告不變性。** 每個 augmentation 都在告訴模型「這個變換不該改變答案」，所以用了一個不成立的不變性，就是在教模型一件假的事。
+
+### 被修正的構想
+
+我提過一個模組化架構：模組 A 快速掃出偏離最大的標記點，模組 B 只對那些跑 forward／backward 加 PPO。
+
+在指導討論中被指出兩個問題：
+
+1. 中間的 top-k 選擇**不可微**，梯度到那裡就斷了，模組 A 永遠收不到梯度
+2. 更根本的是，選擇標準本身是**循環的**——要先算出誤差才知道哪些點偏離最大，而誤差要等模組 B 跑完才存在
+
+後來查到的解法：
+
+- **Curriculum learning** 把循環拆成前後相接的兩階段，而不是同時互相依賴。第一輪的誤差就是第二階段的選擇依據。
+- **Mixture of Experts** 的 router 正是用 softmax 連續權重取代硬選擇來解不可微：取 top-k 之後按權重加權相加，梯度就流得回 router。另外需要 load-balancing loss，否則 router 會塌縮到單一專家（被選得多 → 訓練得好 → 更常被選）。
+
+方向沒錯，缺的是「選擇不要真的斷開」這個技巧。原始構想與它失敗的理由都保留在紀錄裡。
+
+**另一個教訓：** 我曾把一個關於偵測幾何的問題做進投影片，但沒有先檢查它對應到專案目標的哪一塊，釐清後確認它不是這個專案需要解決的問題。檢查成本是三十秒，我沒做。之後變成固定流程：任何主張上投影片之前，先問它指到專案目標的哪一層。
+
+### 進行中
+
+- **20 項量測的實作**——依臨床端確認的量測清單，用自己編的座標寫測試
+- **資料增強方案的提案**——分類哪些變換會破壞標記點標籤的正確性。例如側位片有固定朝向，水平翻轉產生的是解剖上不存在的影像，而且會讓 ANB 的正負反轉；旋轉可用但座標必須同步旋轉；縮放對角度無害，但會讓 mm 的距離失真。提案須經審查確認後才進入訓練。
+- **Python／PyTorch**——從 NumPy 到 autograd，用手算驗證 backward
+
+
+### 學習筆記（為模型訓練階段做準備）
+
+為了接下來的標記點偵測模型，我在補 Python／PyTorch 與深度學習基礎。
+每份筆記都用手算驗證，而不是只看懂符號（例如 `zero_grad`、`backward` 到底在算什麼）。
+
+| 主題 | 筆記 |
+| --- | --- |
+| 機器學習基礎 | [HackMD](https://hackmd.io/@acacapcsStar/r1Yerq2TGe) |
+| 深度神經網絡 | [HackMD](https://hackmd.io/@acacapcsStar/rJ71WaCTMe) |
+| RNN 與注意力機制 | [HackMD](https://hackmd.io/@acacapcsStar/SkHQ1a0Tzg) |
+| Pose Estimation | [HackMD](https://hackmd.io/@acacapcsStar/HkeK2nATzx) |
+
+### 檔案與執行
+
+| 檔案 | 內容 |
+| --- | --- |
+| `measure.py` | 18 項測量 + 三個幾何基礎運算（三點夾角／兩線夾角／點到線距離） |
+| `demo.py` | 自編座標的完整 demo（蒙地卡羅 + Tweed 自檢） |
+| `measurement_definitions.md` | 每項測量：用哪些點、公式、意義 |
+
 ```bash
 pip install numpy
 python demo.py
 ```
-輸出:自編標記點的各項測量 + ±2σ 誤差棒,以及 Tweed 自檢(= 180.0)。
 
-### 檔案
-| 檔案 | 內容 |
-|---|---|
-| `measure.py` | 各項測量 + 三個幾何基礎運算 |
-| `demo.py` | 假座標的完整 demo(Monte Carlo + Tweed) |
-| `measurement_definitions.md` | 每項測量:用哪些點、公式、意義 |
+輸出：自編標記點的各項測量 + ±2σ 誤差棒，以及 Tweed 自檢（= 180.0）。
 
 ---
 
-## English
-
-### My role
-Measurement computation and error analysis (CS side): turning annotated landmark coordinates into standard cephalometric angles and distances, and quantifying how much landmark-placement error moves each measurement.
-
-### What it does
-Given landmark (x, y) positions, compute standard cephalometric measurements (SNA, SNB, ANB, FMA, Y-axis, Interincisal, FMIA, …) and **how trustworthy each number is**.
-
-**1 · Three geometry primitives** — angle-at-a-point, angle-between-two-lines, point-to-line distance (`measure.py`).
-
-**2 · Three traps that give wrong numbers without any error:**
-
-| Trap | Why it goes wrong |
-|---|---|
-| ANB must be `SNA − SNB` | The raw A–N–B angle is unsigned, so a Class III reads as Class II |
-| Angles are scale-invariant, distances are not | Angles compare across machines; mm distances need calibration — the film ruler is 20 mm, used for pixels → mm |
-| Image y-axis points down | Every geometric derivation must follow, or it flips upside-down |
-
-**3 · Monte Carlo error propagation** — jitter each landmark by its σ, recompute 2000 times, report each measurement's standard deviation and 95% interval.
-
-**4 · Tweed geometric self-check** — FMA + FMIA + IMPA must equal 180°, checked automatically to catch sign/convention errors.
-
-### A methodological point
-Landmark error propagates into angles **unevenly**: the same point error is small on long-armed angles and amplified on short-armed ones. So a single "average error in mm" cannot say whether any measurement is usable; the benchmark should be **inter-observer variability**, not absolute error.
-
-### Run the demo (synthetic data)
-```bash
-pip install numpy
-python demo.py
-```
-
-### Files
-| File | What it is |
-|---|---|
-| `measure.py` | The measurements + three geometry primitives |
-| `demo.py` | End-to-end demo on synthetic coordinates (Monte Carlo + Tweed) |
-| `measurement_definitions.md` | Each measurement: landmarks, formula, meaning |
+*本專案 README 揭露開發過程中 AI 協助的範圍，並明確區分哪些部分由我設計與撰寫。程式僅以自編座標測試，不含任何病人資料。*
